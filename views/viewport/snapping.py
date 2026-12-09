@@ -1075,6 +1075,13 @@ class SnappingMixin:
                 continue                # the section box leaves it out
             near.append(_SnapEdge(QVector3D(gp.position),
                                   QVector3D(gp.position)))
+        # The scanned point under the cursor, the same way: the trace lands
+        # exactly on the measured surface.
+        cloud_snap = getattr(self, "_point_cloud_snap", None)
+        if px is not None and cloud_snap is not None:
+            hit = cloud_snap(px, py)
+            if hit is not None:
+                near.append(_SnapEdge(QVector3D(hit), QVector3D(hit)))
         # The rest of the model's loose geometry — the root mesh drawn faded
         # around an open group / component — is a reference too.
         # Its edges are filtered one by one (each carries its own layer and
@@ -1740,7 +1747,7 @@ class SnappingMixin:
         from PySide6.QtGui import QGuiApplication
 
         modifiers = QGuiApplication.keyboardModifiers()
-        p = self._last_mouse_pos.toPoint()
+        p = self._last_mouse_pos
         snap = self._snap_at(p.x(), p.y(), modifiers)
         if snap is None:
             return                              # the ray casts no world point
@@ -1858,7 +1865,7 @@ class SnappingMixin:
 
     def _build_ctx(self, ev) -> Optional[ToolContext]:
         self._sync_axes()
-        p = ev.position().toPoint()
+        p = ev.position()
         snap = self._snap_at(p.x(), p.y(), ev.modifiers())
         if snap is None:
             return None
