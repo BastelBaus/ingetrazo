@@ -1,0 +1,53 @@
+name: Order bisect
+on:
+  push:
+    branches: [screenshots/bim-table]
+permissions:
+  contents: write
+jobs:
+  bisect:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            fonts-dejavu-core
+      - name: Python dependencies
+        run: |
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet -r requirements.txt
+      - name: Bisect
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          mkdir -p shots
+          T=tests/test_material_opacity_slider.py
+          P="python -m pytest -q -p no:cacheprovider -m 'not slow'"
+          {
+          echo "== alone"; eval $P $T 2>&1 | tail -1
+          echo "== all 49 before"; eval $P $(cat shots_script/pre_all.txt) $T 2>&1 | tail -1
+          echo "== first 25"; eval $P $(cat shots_script/pre_a.txt) $T 2>&1 | tail -1
+          echo "== last 24"; eval $P $(cat shots_script/pre_b.txt) $T 2>&1 | tail -1
+          for f in tests/test_change_material_image.py tests/test_eyedropper_syncs_active.py tests/test_export_group_paint.py; do
+            echo "== $f"; eval $P $f $T 2>&1 | tail -1
+          done
+          } 2>&1 | tee shots/order.txt
+      - name: Publish
+        if: always()
+        run: |
+          git config user.name "bisect"
+          git config user.email "bisect@users.noreply.github.com"
+          git checkout --orphan screenshots/bisect-out
+          git rm -rq --cached .
+          git add -f shots
+          git commit -qm "bisect ${GITHUB_SHA}"
+          git push -f origin HEAD:screenshots/bisect-out
