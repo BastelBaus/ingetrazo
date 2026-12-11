@@ -35,14 +35,13 @@ jobs:
           P="python -m pytest -q -p no:cacheprovider -m 'not slow'"
           {
           ALL=($(cat shots_script/pre_all.txt))
-          for k in 10 20 30 35 40; do
-            echo "== from $k"; eval $P ${ALL[@]:$k} $T 2>&1 | tail -1
+          echo "== early evens"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} $T 2>&1 | tail -1
+          echo "== early evens + 46 48"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} ${ALL[46]} ${ALL[48]} $T 2>&1 | tail -1
+          for x in 0 2 4 6 8; do
+            for y in 46 48; do
+              echo "== $x ${ALL[$x]} + $y ${ALL[$y]}"; eval $P ${ALL[$x]} ${ALL[$y]} $T 2>&1 | tail -1
+            done
           done
-          for k in 30 40 45; do
-            echo "== up to $k"; eval $P ${ALL[@]:0:$k} $T 2>&1 | tail -1
-          done
-          echo "== evens"; eval $P $(for i in "${!ALL[@]}"; do [ $((i%2)) = 0 ] && echo ${ALL[$i]}; done) $T 2>&1 | tail -1
-          echo "== odds"; eval $P $(for i in "${!ALL[@]}"; do [ $((i%2)) = 1 ] && echo ${ALL[$i]}; done) $T 2>&1 | tail -1
           } 2>&1 | tee shots/order.txt
       - name: Publish
         if: always()
