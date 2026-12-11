@@ -94,9 +94,9 @@ def _file_hierarchy(scene, only=None, layers=False):
     from core.group import transformed_mesh
     from core.i18n import tr
     from core.materials import material_sig
-    from .meshexport import (SmoothNormals, _add_face, _facing_quad, _feet,
-                             _resolve_finishes, _shown,
-                             _turned_toward)
+    from .meshexport import (SmoothNormals, _add_face, _drawn,
+                             _facing_quad, _feet, _resolve_finishes,
+                             _shown, _shown_placements, _turned_toward)
     kept = (scene.entity_visible_but_for_layer if layers
             else scene.entity_visible)
     smoother = SmoothNormals()
@@ -133,7 +133,11 @@ def _file_hierarchy(scene, only=None, layers=False):
         roots.append({"name": tr("Loose geometry"), "matrix": None,
                       "mesh": "loose", "children": []})
 
-    def part(g, base, above, outer=()):
+    def part(g, base, above, shown, outer=()):
+        # What the view leaves out stays out of the file: a hidden nested
+        # piece, one on a hidden layer, a hidden face.
+        if shown is not None and id(g) not in shown:
+            return None
         m = getattr(g, "xform", None)
         world = m if base is None else (base if m is None else base * m)
         # What the piece's unpainted faces show: its own paint, else the
@@ -149,7 +153,9 @@ def _file_hierarchy(scene, only=None, layers=False):
                       else _facing_quad(mesh, toward))
             prims = {}
             for f in turned.faces:
-                _add_face(f, materials, prims, _shown(f, paint), smoother)
+                if _drawn(f):
+                    _add_face(f, materials, prims, _shown(f, paint),
+                              smoother)
             if prims:
                 key = ("figure", len(figures))
                 meshes[key] = prims
@@ -173,7 +179,9 @@ def _file_hierarchy(scene, only=None, layers=False):
         if key not in meshes:
             prims = {}
             for f in g.mesh.faces:
-                _add_face(f, materials, prims, _shown(f, paint), smoother)
+                if _drawn(f):
+                    _add_face(f, materials, prims, _shown(f, paint),
+                              smoother)
             meshes[key] = prims
         node = {"name": getattr(g, "name", "") or tr("Group"),
                 "matrix": m, "mesh": key if meshes[key] else None,
@@ -184,7 +192,7 @@ def _file_hierarchy(scene, only=None, layers=False):
         for child in getattr(g, "children", None) or ():
             if not kept(child):
                 continue
-            sub = part(child, world, paint, outer)
+            sub = part(child, world, paint, shown, outer)
             if sub is not None:
                 node["children"].append(sub)
         return node
@@ -194,7 +202,9 @@ def _file_hierarchy(scene, only=None, layers=False):
             continue
         if only is not None and g not in only:
             continue
-        node = part(g, None, None)
+        # With layers a piece only its layer hides stays in the file.
+        shown = None if layers else _shown_placements(scene, g)
+        node = part(g, None, None, shown)
         if node is not None:
             roots.append(node)
     roots.extend(figures)
@@ -202,8 +212,8 @@ def _file_hierarchy(scene, only=None, layers=False):
     return materials, meshes, roots
 
 
-def save_glb(scene, path, face_me=None, only=None,
-             layers: bool = False) -> None:
+def save_glb(scene, path, face_me=None, only=None, by_object=False,
+             linear_colors: bool = False, layers: bool = False) -> None:
     """Write the scene as a binary glTF (``.glb``) to ``path``.
 
     ``face_me`` turns the face-me figures toward a camera and brings them
@@ -229,15 +239,37 @@ def save_glb(scene, path, face_me=None, only=None,
     own, also lists its containers' layers in
     ``extras.ingetrazo_parent_layers``. Faces inside a group show with
     the group, as on screen. Only for a file: with ``face_me`` it is
-    ignored."""
+    ignored.
+
+    ``by_object`` (with a camera) keeps the objects apart instead of one
+    mesh for the whole model, each numbered in its extras, and writes every
+    material's name there too, because Blender renames what is called the
+    same: what a render needs to colour them one by one.
+
+    ``linear_colors``: the colours as glTF means them, linear light, as a
+    renderer reads them. IngeTrazo keeps them as the screen shows them
+    (sRGB) and the file has always carried them so, which a renderer took
+    for brighter, washed-out colours (a user report: a red of 200, 50, 50
+    rendered pink). Render with Blender asks for it; the files for other
+    programs and the round trip through our own importer keep the colours
+    as they were."""
+    def _paint(rgb) -> list:
+        if not linear_colors:
+            return list(rgb)
+        from core.render_blender import srgb_to_linear
+        return [round(srgb_to_linear(c), 6) for c in rgb]
     # With a camera the face-me figures travel as nodes of their own, each
     # with its feet and heading in extras: a renderer that moves the camera
     # (Render ▸ sync with the view) turns them instead of re-exporting.
     figures: list = []
+    objects: list = []
     tree = None
     if face_me is not None:
         from formats.meshexport import collect_geometry_split
-        materials_in, prims, figures = collect_geometry_split(scene, face_me)
+        materials_in, prims, figures = collect_geometry_split(
+            scene, face_me, by_object)
+        if by_object:
+            objects, prims = prims, {}
     else:
         materials_in, mesh_prims, tree = _file_hierarchy(scene, only, layers)
         prims = {}
@@ -268,6 +300,8 @@ def save_glb(scene, path, face_me=None, only=None,
 
     # ---- materials (+ embedded images) --------------------------------------
     keys = list(prims.keys())
+    for _name, own in objects:
+        keys += [k for k in own if k not in keys]
     for fig in figures:
         keys += [k for k in fig["prims"] if k not in keys]
     if tree is not None:
@@ -279,6 +313,28 @@ def save_glb(scene, path, face_me=None, only=None,
     samplers: list[dict] = []
     mat_index: dict[tuple, int] = {}
     tex_for_image: dict[str, int] = {}
+
+    def _picture(img_bytes: bytes, mime: str, name: str) -> int:
+        """Pack a picture into the buffer; its texture index."""
+        _align()
+        view = {"buffer": 0, "byteOffset": len(buf),
+                "byteLength": len(img_bytes)}
+        buf.extend(img_bytes)
+        buffer_views.append(view)
+        images.append({"bufferView": len(buffer_views) - 1,
+                       "mimeType": mime, "name": name})
+        if not samplers:
+            samplers.append({"wrapS": 10497, "wrapT": 10497})  # REPEAT
+        textures.append({"source": len(images) - 1, "sampler": 0})
+        return len(textures) - 1
+
+    map_index: dict[bytes, int] = {}
+
+    def _map(img_bytes: bytes, name: str) -> dict:
+        """The texture of one of a material's maps, packed once."""
+        if img_bytes not in map_index:
+            map_index[img_bytes] = _picture(img_bytes, "image/png", name)
+        return {"index": map_index[img_bytes]}
 
     names = export_names(materials_in)
     # A single-sided copy of a material (one side of a two-sided face,
@@ -295,7 +351,10 @@ def save_glb(scene, path, face_me=None, only=None,
                      "doubleSided": not info.get("single_sided", False),
                      "pbrMetallicRoughness": {"metallicFactor": 0.0,
                                               "roughnessFactor": 1.0}}
-        if info.get("map"):
+        if info.get("plain"):                  # a colour with maps
+            mat["pbrMetallicRoughness"]["baseColorFactor"] = [
+                *_paint(info["plain"]), 1.0]
+        elif info.get("map"):
             src = info["src"]
             tex_idx = tex_for_image.get(str(src))
             if tex_idx is None:
@@ -306,18 +365,8 @@ def save_glb(scene, path, face_me=None, only=None,
                 if img_bytes is not None and not is_image_bytes(img_bytes):
                     img_bytes = None
                 if img_bytes is not None:
-                    _align()
-                    view = {"buffer": 0, "byteOffset": len(buf),
-                            "byteLength": len(img_bytes)}
-                    buf.extend(img_bytes)
-                    buffer_views.append(view)
-                    images.append({"bufferView": len(buffer_views) - 1,
-                                   "mimeType": _mime(info["map"]),
-                                   "name": info["map"]})
-                    if not samplers:
-                        samplers.append({"wrapS": 10497, "wrapT": 10497})  # REPEAT
-                    textures.append({"source": len(images) - 1, "sampler": 0})
-                    tex_idx = tex_for_image[str(src)] = len(textures) - 1
+                    tex_idx = tex_for_image[str(src)] = _picture(
+                        img_bytes, _mime(info["map"]), info["map"])
             if tex_idx is not None:
                 mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": tex_idx}
                 # A cut-out image (a face-me figure, leaves) stays cut out:
@@ -332,26 +381,85 @@ def save_glb(scene, path, face_me=None, only=None,
         else:
             # A colour may carry an alpha (an imported model's): the
             # exporter refused the whole file over it (pileta.igz).
-            r, g, b = tuple(info["color"])[:3]
+            r, g, b = _paint(tuple(info["color"])[:3])
             mat["pbrMetallicRoughness"]["baseColorFactor"] = [r, g, b, 1.0]
         # The finish (core.finish): plain glTF for every program, and the
         # name in extras for Render with Blender's full materials.
+        # «Material for the render» (#194) adjusts it channel by channel:
+        # the standard values carry the result, and extras the adjusted
+        # channels, which the script sets on top of the finish.
         finish = info.get("finish")
         if finish:
-            from core.finish import PBR
-            rough, metal, trans, ior = PBR[finish]
+            from core.finish import (blender_values, effective, kelvin_rgb,
+                                     told)
+            from core.material_maps import metallic_roughness, normal_map
+            maps = info.get("maps") or {}
+            rough_metal = metallic_roughness(maps)
+            relief = normal_map(maps)
+            # The maps whose picture is there: they say their channel.
+            mapped = [k for k in maps
+                      if (relief if k == "normal" else rough_metal)]
+            values = effective(finish, info.get("render"), mapped)
             pbr = mat["pbrMetallicRoughness"]
-            pbr["roughnessFactor"], pbr["metallicFactor"] = rough, metal
+            pbr["roughnessFactor"] = (1.0 if "roughness" in mapped
+                                      else values["roughness"])
+            pbr["metallicFactor"] = (1.0 if "metallic" in mapped
+                                     else values["metallic"])
             mat["extras"] = {"ingetrazo_finish": finish}
+            if rough_metal:
+                pbr["metallicRoughnessTexture"] = _map(
+                    rough_metal, f"{names[key]}_metallic_roughness.png")
+            if relief:
+                mat["normalTexture"] = {
+                    **_map(relief, f"{names[key]}_normal.png"),
+                    "scale": values["bump"]}
+            if mapped:
+                mat["extras"]["ingetrazo_maps"] = mapped
+            own = blender_values(info.get("render"), mapped)
+            if own:
+                mat["extras"]["ingetrazo_render"] = own
             ext = {}
-            if trans:
+            if values["transmission"]:
                 ext["KHR_materials_transmission"] = {
-                    "transmissionFactor": trans}
-            if ior != 1.5:
-                ext["KHR_materials_ior"] = {"ior": ior}
+                    "transmissionFactor": values["transmission"]}
+            if values["ior"] != 1.5:
+                ext["KHR_materials_ior"] = {"ior": values["ior"]}
+            # The varnish and the specular only when the user, or one of the
+            # newer finishes, set them: the rest goes out as it always did.
+            adjusted = told(finish, info.get("render"))
+            if "coat" in adjusted or "coat_roughness" in adjusted:
+                ext["KHR_materials_clearcoat"] = {
+                    "clearcoatFactor": values["coat"],
+                    "clearcoatRoughnessFactor": values["coat_roughness"]}
+            if "specular" in adjusted:
+                # glTF counts from the refraction index's own reflection
+                # (our 0.5 is its 1); above it, the colour factor goes on.
+                level = values["specular"] * 2.0
+                ext["KHR_materials_specular"] = {
+                    "specularFactor": min(1.0, level)}
+                if level > 1.0:
+                    ext["KHR_materials_specular"]["specularColorFactor"] = [
+                        level] * 3
+            if values["sheen"] > 0:
+                ext["KHR_materials_sheen"] = {
+                    "sheenColorFactor": [values["sheen"]] * 3,
+                    "sheenRoughnessFactor": values["sheen_roughness"]}
+            if values["emission"] > 0:
+                mat["emissiveFactor"] = list(kelvin_rgb(values["emission_k"]))
+                if values["own_light"] >= 0.5:
+                    # In its own colour: a neon; or picture: a screen.
+                    mat["emissiveFactor"] = list(
+                        pbr.get("baseColorFactor", [1.0] * 4)[:3])
+                    if "baseColorTexture" in pbr:
+                        mat["emissiveTexture"] = dict(pbr["baseColorTexture"])
+                if values["emission"] != 1.0:
+                    ext["KHR_materials_emissive_strength"] = {
+                        "emissiveStrength": values["emission"]}
             if ext:
                 mat["extensions"] = ext
                 used_ext.update(ext)
+        if by_object:
+            mat.setdefault("extras", {})["ingetrazo_material"] = names[key]
         op = info.get("opacity")
         if op is not None:                     # glass and the like
             factor = mat["pbrMetallicRoughness"].setdefault(
@@ -478,6 +586,12 @@ def save_glb(scene, path, face_me=None, only=None,
     if tree is None and primitives:
         meshes.append({"name": "IngeTrazo", "primitives": primitives})
         nodes.append({"mesh": 0, "name": "IngeTrazo"})
+    for name, own in objects:
+        prim_list = _primitives(own)
+        if prim_list:
+            meshes.append({"name": name, "primitives": prim_list})
+            nodes.append({"mesh": len(meshes) - 1, "name": name,
+                          "extras": {"ingetrazo_object": len(nodes)}})
     for i, (fp, fig) in enumerate(figure_meshes if tree is None else (), 1):
         feet = fig["feet"]
         meshes.append({"name": f"Figure {i}", "primitives": fp})
