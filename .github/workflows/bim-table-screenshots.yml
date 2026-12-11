@@ -28,18 +28,21 @@ jobs:
         continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
+        shell: bash
         run: |
           mkdir -p shots
           T=tests/test_material_opacity_slider.py
           P="python -m pytest -q -p no:cacheprovider -m 'not slow'"
           {
-          echo "== alone"; eval $P $T 2>&1 | tail -1
-          echo "== all 49 before"; eval $P $(cat shots_script/pre_all.txt) $T 2>&1 | tail -1
-          echo "== first 25"; eval $P $(cat shots_script/pre_a.txt) $T 2>&1 | tail -1
-          echo "== last 24"; eval $P $(cat shots_script/pre_b.txt) $T 2>&1 | tail -1
-          for f in tests/test_change_material_image.py tests/test_eyedropper_syncs_active.py tests/test_export_group_paint.py; do
-            echo "== $f"; eval $P $f $T 2>&1 | tail -1
+          ALL=($(cat shots_script/pre_all.txt))
+          for k in 10 20 30 35 40; do
+            echo "== from $k"; eval $P ${ALL[@]:$k} $T 2>&1 | tail -1
           done
+          for k in 30 40 45; do
+            echo "== up to $k"; eval $P ${ALL[@]:0:$k} $T 2>&1 | tail -1
+          done
+          echo "== evens"; eval $P $(for i in "${!ALL[@]}"; do [ $((i%2)) = 0 ] && echo ${ALL[$i]}; done) $T 2>&1 | tail -1
+          echo "== odds"; eval $P $(for i in "${!ALL[@]}"; do [ $((i%2)) = 1 ] && echo ${ALL[$i]}; done) $T 2>&1 | tail -1
           } 2>&1 | tee shots/order.txt
       - name: Publish
         if: always()
