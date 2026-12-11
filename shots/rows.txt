@@ -1,0 +1,45 @@
+QOpenGLWidget is not supported on this platform.
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+== field text: {bim:...} fields in any sheet text
+== field text: This house has 5 windows and 2 doors.
+Windows on the ground floor: 3, on the first floor: 2.
+Window widths: 0.60 – 1.25 m; sills: 0.90 – 1.60 m.
+Wall area: 112.00 m², wall volume: 33.60 m³.
+Slab area: 160.00 m²; walls on the ground floor: 56.00 m².
+Fire rating of W0.1: EI30.
+A mistake stays visible: {bim:Windows.count}
+== field text: Typed: {​bim:IfcWindow.count} · {​bim:outline:2=Ground floor.IfcWindow.count} · {​bim:IfcWindow.width} · {​bim:IfcWall.area} · {​bim:name="W0.1".p:Pset_WindowCommon.FireRating}
+== WINDOW SCHEDULE
+Name | Width | Height | Height above storey | FireRating | Count
+[heading] Ground floor
+[row] W0.1 | 1.25 m | 1.40 m | 0.90 m | EI30 | 1
+[row] W0.2 | 1.00 m | 1.40 m | 0.90 m | — | 1
+[row] W0.3 | 0.80 m | 0.60 m | 1.60 m | — | 1
+[subtotal] Subtotal (3) |  |  |  |  | 3
+[heading] First floor
+[row] W1.1 | 1.25 m | 1.20 m | 1.10 m | EI30 | 1
+[row] W1.2 | 0.60 m | 0.60 m | 1.60 m | — | 1
+[subtotal] Subtotal (2) |  |  |  |  | 2
+[total] Total |  |  |  |  | 5
+== QUANTITIES PER FLOOR
+Floor | IFC class | Count | Quantity
+[row] Ground floor | IfcDoor | 1 | 1 pcs
+[row] Ground floor | IfcSlab | 1 | 80.00 m²
+[row] Ground floor | IfcWall | 2 | 56.00 m²
+[row] Ground floor | IfcWindow | 3 | 3 pcs
+[subtotal] Ground floor | Subtotal | 7 | 136.00 m² + 4 pcs
+[row] First floor | IfcDoor | 1 | 1 pcs
+[row] First floor | IfcSlab | 1 | 80.00 m²
+[row] First floor | IfcWall | 2 | 56.00 m²
+[row] First floor | IfcWindow | 2 | 2 pcs
+[subtotal] First floor | Subtotal | 6 | 136.00 m² + 3 pcs
+[total] Total |  | 13 | 272.00 m² + 7 pcs
+== PER IFC CLASS
+IFC class | Count | Quantity | GrossVolume
+[row] IfcDoor | 2 | 2 pcs | —
+[row] IfcSlab | 2 | 160.00 m² | 32.00 m³
+[row] IfcWall | 4 | 112.00 m² | 33.60 m³
+[row] IfcWindow | 5 | 5 pcs | —
+[total] Total | 13 | 272.00 m² + 7 pcs | 65.60 m³
+written to shots
