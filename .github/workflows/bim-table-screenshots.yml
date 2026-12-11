@@ -35,13 +35,16 @@ jobs:
           P="python -m pytest -q -p no:cacheprovider -m 'not slow'"
           {
           ALL=($(cat shots_script/pre_all.txt))
-          echo "== early evens"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} $T 2>&1 | tail -1
-          echo "== early evens + 46 48"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} ${ALL[46]} ${ALL[48]} $T 2>&1 | tail -1
+          cp shots_script/test_diag_state.py tests/test_zz_diag_state.py
+          D=tests/test_zz_diag_state.py
+          echo "== fail combo + diag"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} ${ALL[46]} ${ALL[48]} $D $T 2>&1 | tail -3
+          echo "== early evens + diag"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} $D $T 2>&1 | tail -1
+          echo "== 46 48 + diag"; eval $P ${ALL[46]} ${ALL[48]} $D $T 2>&1 | tail -1
           for x in 0 2 4 6 8; do
-            for y in 46 48; do
-              echo "== $x ${ALL[$x]} + $y ${ALL[$y]}"; eval $P ${ALL[$x]} ${ALL[$y]} $T 2>&1 | tail -1
-            done
+            echo "== ${ALL[$x]} + 46 48"; eval $P ${ALL[$x]} ${ALL[46]} ${ALL[48]} $T 2>&1 | tail -1
           done
+          echo "== evens + 46"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} ${ALL[46]} $T 2>&1 | tail -1
+          echo "== evens + 48"; eval $P ${ALL[0]} ${ALL[2]} ${ALL[4]} ${ALL[6]} ${ALL[8]} ${ALL[48]} $T 2>&1 | tail -1
           } 2>&1 | tee shots/order.txt
       - name: Publish
         if: always()
